@@ -1,0 +1,322 @@
+import { imagePoint, redactionBox } from './geometry.js';
+import { sampleReceipt } from './sample.js';
+
+const fileInput = document.querySelector('#file');
+const stage = document.querySelector('#stage');
+const empty = document.querySelector('#empty');
+const preview = document.querySelector('#preview');
+const drawButton = document.querySelector('#draw');
+const undoButton = document.querySelector('#undo');
+const clearButton = document.querySelector('#clear');
+const downloadButton = document.querySelector('#download');
+const filename = document.querySelector('#filename');
+const dimensions = document.querySelector('#dimensions');
+const count = document.querySelector('#count');
+const tip = document.querySelector('#tip');
+const feedback = document.querySelector('#feedback');
+
+const previewContext = preview.getContext('2d');
+const supportedFormat = /^(image\/(png|jpeg|webp))$/i;
+let current = null;
+let pendingImage = 0;
+let exporting = false;
+let gesture = null;
+let cursor = null;
+let keyboardStart = null;
+
+function report(message = '', isError = false) {
+  feedback.textContent = message;
+  feedback.toggleAttribute('data-error', isError);
+  feedback.hidden = !message;
+}
+
+function paint(context, image, boxes) {
+  context.clearRect(0, 0, image.width, image.height);
+  context.drawImage(image, 0, 0);
+  context.fillStyle = '#000';
+  for (const box of boxes) {
+    if (box) context.fillRect(box.x, box.y, box.width, box.height);
+  }
+}
+
+function drawPreview() {
+  if (!current) return;
+  const { image, boxes } = current;
+  const unfinished = gesture && redactionBox(gesture.start, gesture.end);
+  const keyboardBox = keyboardStart && cursor && redactionBox(keyboardStart, cursor);
+  const scaleX = preview.width / image.width;
+  const scaleY = preview.height / image.height;
+
+  previewContext.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+  paint(previewContext, image, [...boxes, unfinished, keyboardBox]);
+
+  if (cursor) {
+    const x = cursor.x * scaleX;
+    const y = cursor.y * scaleY;
+    previewContext.resetTransform();
+    previewContext.beginPath();
+    previewContext.moveTo(x - 8, y);
+    previewContext.lineTo(x + 8, y);
+    previewContext.moveTo(x, y - 8);
+    previewContext.lineTo(x, y + 8);
+    previewContext.strokeStyle = '#181a24';
+    previewContext.lineWidth = 4;
+    previewContext.stroke();
+    previewContext.strokeStyle = '#b8bbff';
+    previewContext.lineWidth = 2;
+    previewContext.stroke();
+  }
+}
+
+function resizePreview() {
+  if (!current) return;
+  const { width, height } = current.image;
+  const layout = getComputedStyle(stage);
+  const availableWidth = stage.clientWidth - parseFloat(layout.paddingLeft) - parseFloat(layout.paddingRight);
+  const availableHeight = stage.clientHeight - parseFloat(layout.paddingTop) - parseFloat(layout.paddingBottom);
+  const zoom = Math.min(current.sample ? 0.667 : 1, availableWidth / width, availableHeight / height);
+  const pixels = Math.min(window.devicePixelRatio || 1, 2);
+  const scaledWidth = Math.max(1, width * zoom);
+  const scaledHeight = Math.max(1, height * zoom);
+  preview.style.width = `${scaledWidth}px`;
+  preview.style.height = `${scaledHeight}px`;
+  preview.width = Math.round(scaledWidth * pixels);
+  preview.height = Math.round(scaledHeight * pixels);
+  drawPreview();
+}
+
+function updateControls() {
+  const total = current?.boxes.length ?? 0;
+  drawButton.disabled = !current;
+  undoButton.disabled = !current?.history.length;
+  clearButton.disabled = total === 0;
+  downloadButton.disabled = total === 0 || exporting;
+  count.textContent = `${total} ${total === 1 ? 'redaction' : 'redactions'}`;
+}
+
+function showImage(image, name, boxes = [], sample = false) {
+  current?.image.close?.();
+  current = { image, name, boxes, sample, history: [] };
+  gesture = null;
+  keyboardStart = null;
+  cursor = null;
+  filename.textContent = name;
+  filename.title = name;
+  dimensions.textContent = `· ${image.width} × ${image.height}`;
+  dimensions.hidden = false;
+  empty.hidden = true;
+  preview.hidden = false;
+  tip.textContent = 'Drag to draw a box. Ctrl+Z or ⌘Z to undo.';
+  report();
+  updateControls();
+  resizePreview();
+  preview.focus({ preventScroll: true });
+}
+
+async function loadImage(file) {
+  if (!file) return;
+  const attempt = ++pendingImage;
+  report();
+
+  if (file.type && !supportedFormat.test(file.type)) {
+    report('Choose a PNG, JPEG, or WebP screenshot.', true);
+    return;
+  }
+  if (!file.type && !/\.(png|jpe?g|webp)$/i.test(file.name)) {
+    report('Choose a PNG, JPEG, or WebP screenshot.', true);
+    return;
+  }
+  if (file.size > 30 * 1024 * 1024) {
+    report('Choose an image under 30 MB.', true);
+    return;
+  }
+
+  try {
+    const image = await createImageBitmap(file);
+    if (attempt !== pendingImage) {
+      image.close();
+      return;
+    }
+    if (image.width > 8192 || image.height > 8192 || image.width * image.height > 24_000_000) {
+      image.close();
+      report('Choose an image under 24 megapixels and no more than 8,192 pixels on either side.', true);
+      return;
+    }
+    showImage(image, file.name || 'screenshot.png');
+  } catch {
+    if (attempt === pendingImage) report('This image could not be opened. Try another screenshot.', true);
+  }
+}
+
+function replaceBoxes(boxes) {
+  current.history.push(current.boxes);
+  current.boxes = boxes;
+  report();
+  updateControls();
+  drawPreview();
+}
+
+function addBox(first, second) {
+  const box = redactionBox(first, second);
+  if (box) replaceBoxes([...current.boxes, box]);
+  else drawPreview();
+}
+
+function undo() {
+  if (!current?.history.length) return;
+  current.boxes = current.history.pop();
+  report();
+  updateControls();
+  drawPreview();
+}
+
+function pointerPosition(event) {
+  return imagePoint(event.clientX, event.clientY, preview.getBoundingClientRect(), current.image.width, current.image.height);
+}
+
+async function download() {
+  if (exporting || !current?.boxes.length) return;
+  const { image, name, boxes } = current;
+  const output = document.createElement('canvas');
+  exporting = true;
+  updateControls();
+  report();
+
+  try {
+    output.width = image.width;
+    output.height = image.height;
+    paint(output.getContext('2d'), image, boxes);
+    const png = await new Promise((resolve) => output.toBlob(resolve, 'image/png'));
+    if (!png) throw new Error('PNG encoding failed');
+
+    const url = URL.createObjectURL(png);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${name.replace(/\.[^.]+$/, '') || 'screenshot'}-redacted.png`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (current.image === image) report('Redacted PNG downloaded.');
+  } catch {
+    if (current.image === image) report('The PNG could not be exported. Try again or use a smaller image.', true);
+  } finally {
+    output.width = 0;
+    output.height = 0;
+    exporting = false;
+    updateControls();
+  }
+}
+
+for (const id of ['#choose', '#open']) {
+  document.querySelector(id).addEventListener('click', () => fileInput.click());
+}
+fileInput.addEventListener('change', () => {
+  loadImage(fileInput.files[0]);
+  fileInput.value = '';
+});
+document.querySelector('#sample').addEventListener('click', () => {
+  pendingImage++;
+  const { image, name, boxes } = sampleReceipt();
+  showImage(image, name, boxes, true);
+});
+drawButton.addEventListener('click', () => {
+  preview.focus();
+  report('Drag on the image, or use the arrow keys and Enter to draw a box.');
+});
+undoButton.addEventListener('click', undo);
+clearButton.addEventListener('click', () => replaceBoxes([]));
+downloadButton.addEventListener('click', download);
+
+document.addEventListener('paste', (event) => {
+  const image = [...(event.clipboardData?.files ?? [])].find((file) => supportedFormat.test(file.type));
+  if (image) {
+    event.preventDefault();
+    loadImage(image);
+  }
+});
+window.addEventListener('dragover', (event) => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+  stage.classList.add('dragging');
+});
+window.addEventListener('dragleave', (event) => {
+  if (!event.relatedTarget) stage.classList.remove('dragging');
+});
+window.addEventListener('drop', (event) => {
+  if (!event.dataTransfer.files.length) return;
+  event.preventDefault();
+  stage.classList.remove('dragging');
+  loadImage(event.dataTransfer.files[0]);
+});
+
+preview.addEventListener('pointerdown', (event) => {
+  if (!current || gesture || !event.isPrimary || event.button !== 0) return;
+  const start = pointerPosition(event);
+  cursor = null;
+  keyboardStart = null;
+  gesture = { id: event.pointerId, start, end: start };
+  preview.setPointerCapture(event.pointerId);
+  drawPreview();
+});
+preview.addEventListener('pointermove', (event) => {
+  if (gesture?.id !== event.pointerId) return;
+  gesture.end = pointerPosition(event);
+  drawPreview();
+});
+preview.addEventListener('pointerup', (event) => {
+  if (gesture?.id !== event.pointerId) return;
+  const { start } = gesture;
+  gesture = null;
+  addBox(start, pointerPosition(event));
+});
+for (const type of ['pointercancel', 'lostpointercapture']) {
+  preview.addEventListener(type, (event) => {
+    if (gesture?.id !== event.pointerId) return;
+    gesture = null;
+    drawPreview();
+  });
+}
+
+const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+preview.addEventListener('keydown', (event) => {
+  if (!current || gesture || event.ctrlKey || event.metaKey || event.altKey) return;
+  const direction = Object.hasOwn(directions, event.key) && directions[event.key];
+  if (!direction && event.key !== 'Enter' && event.key !== 'Escape') return;
+  event.preventDefault();
+  const { width, height } = current.image;
+
+  if (event.key === 'Escape') {
+    cursor = null;
+    keyboardStart = null;
+  } else {
+    cursor ??= { x: Math.floor(width / 2), y: Math.floor(height / 2) };
+    if (direction) {
+      const step = event.shiftKey ? 32 : 4;
+      cursor = {
+        x: Math.max(0, Math.min(width, cursor.x + direction[0] * step)),
+        y: Math.max(0, Math.min(height, cursor.y + direction[1] * step)),
+      };
+    } else if (keyboardStart) {
+      const start = keyboardStart;
+      keyboardStart = null;
+      addBox(start, cursor);
+    } else {
+      keyboardStart = cursor;
+    }
+  }
+  drawPreview();
+});
+preview.addEventListener('blur', () => {
+  cursor = null;
+  keyboardStart = null;
+  drawPreview();
+});
+document.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z' && current?.history.length) {
+    event.preventDefault();
+    undo();
+  }
+});
+new ResizeObserver(resizePreview).observe(stage);
