@@ -77,6 +77,16 @@ h1 { margin: 0; font-size: clamp(2.5rem, 5vw, 4.55rem); line-height: 1.04; font-
 canvas { display: block; max-width: 100%; cursor: crosshair; touch-action: none; outline: none; user-select: none; -webkit-user-select: none; }
 canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .metadata { display: flex; gap: .5em; align-items: baseline; padding: .65em 1.5em; border-top: 1px solid var(--line); font-size: clamp(.8rem, 1.4vw, 1.25rem); }
+.text-detection { padding: 12px clamp(12px, 2vw, 24px) 16px; border-top: 1px solid var(--line); }
+.text-detection summary { cursor: pointer; font-weight: 650; }
+.text-detection p { color: var(--muted); margin: 10px 0; }
+.detection-settings label { display: block; margin: 10px 0 4px; font-size: .95rem; }
+.detection-settings label span { color: var(--muted); }
+.detection-settings textarea { display: block; width: min(100%, 30rem); margin-bottom: 10px; background: var(--stage); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px; font: inherit; }
+#suggestion-list { display: flex; gap: 8px 18px; flex-wrap: wrap; max-height: 10rem; overflow-y: auto; padding: 0; list-style: none; }
+#suggestion-list label { display: flex; gap: 6px; align-items: center; padding: 5px; }
+.detection-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.detection-status:empty { display: none; }
 #filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #dimensions, #count { white-space: nowrap; }
 #count { margin-left: auto; padding-left: .5em; }

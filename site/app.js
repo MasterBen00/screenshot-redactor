@@ -1,5 +1,6 @@
 import { imagePoint, redactionBox } from './geometry.js';
 import { sampleReceipt } from './sample.js';
+import { findSuggestions } from './detection.js';
 
 const fileInput = document.querySelector('#file');
 const stage = document.querySelector('#stage');
@@ -14,6 +15,13 @@ const dimensions = document.querySelector('#dimensions');
 const count = document.querySelector('#count');
 const tip = document.querySelector('#tip');
 const feedback = document.querySelector('#feedback');
+const detectionPanel = document.querySelector('#text-detection');
+const scanButton = document.querySelector('#scan-text');
+const detectionTerms = document.querySelector('#detection-terms');
+const detectionReview = document.querySelector('#detection-review');
+const suggestionList = document.querySelector('#suggestion-list');
+const applySuggestions = document.querySelector('#apply-suggestions');
+const detectionStatus = document.querySelector('#detection-status');
 
 const previewContext = preview.getContext('2d');
 const supportedFormat = /^(image\/(png|jpeg|webp))$/i;
@@ -23,6 +31,9 @@ let exporting = false;
 let gesture = null;
 let cursor = null;
 let keyboardStart = null;
+let scanning = false;
+let suggestions = [];
+const selectedSuggestions = new Set();
 
 function report(message = '', isError = false) {
   feedback.textContent = message;
@@ -49,6 +60,26 @@ function drawPreview() {
 
   previewContext.setTransform(scaleX, 0, 0, scaleY, 0, 0);
   paint(previewContext, image, [...boxes, unfinished, keyboardBox]);
+  if (detectionPanel.open && suggestions.length) {
+    previewContext.save();
+    previewContext.resetTransform();
+    previewContext.font = 'bold 13px system-ui';
+    previewContext.textBaseline = 'top';
+    for (const [i, { box }] of suggestions.entries()) {
+      const [x, y, w, h] = [box.x * scaleX, box.y * scaleY, box.width * scaleX, box.height * scaleY];
+      const selected = selectedSuggestions.has(i);
+      previewContext.strokeStyle = selected ? '#f6bd50' : '#a1a5ff';
+      previewContext.lineWidth = 2;
+      previewContext.setLineDash(selected ? [] : [5, 3]);
+      previewContext.strokeRect(x, y, w, h);
+      const number = String(i + 1);
+      previewContext.fillStyle = '#171921';
+      previewContext.fillRect(x, y, previewContext.measureText(number).width + 8, 17);
+      previewContext.fillStyle = '#fff';
+      previewContext.fillText(number, x + 4, y + 1);
+    }
+    previewContext.restore();
+  }
 
   if (cursor) {
     const x = cursor.x * scaleX;
@@ -91,12 +122,17 @@ function updateControls() {
   undoButton.disabled = !current?.history.length;
   clearButton.disabled = total === 0;
   downloadButton.disabled = total === 0 || exporting;
+  scanButton.disabled = !current || scanning;
+  scanButton.textContent = scanning ? 'Scanning text…' : 'Scan text on device';
   count.textContent = `${total} ${total === 1 ? 'redaction' : 'redactions'}`;
 }
 
 function showImage(image, name, boxes = [], sample = false) {
   current?.image.close?.();
   current = { image, name, boxes, sample, history: [] };
+  detectionPanel.hidden = false;
+  setSuggestions([]);
+  detectionStatus.textContent = '';
   gesture = null;
   keyboardStart = null;
   cursor = null;
@@ -170,13 +206,86 @@ function undo() {
   drawPreview();
 }
 
+function setSuggestions(items) {
+  suggestions = items;
+  selectedSuggestions.clear();
+  applySuggestions.disabled = true;
+  detectionReview.hidden = !items.length;
+  suggestionList.replaceChildren(...items.map(({ kind }, i) => {
+    const row = document.createElement('li');
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) selectedSuggestions.add(i);
+      else selectedSuggestions.delete(i);
+      applySuggestions.disabled = !selectedSuggestions.size;
+      drawPreview();
+    });
+    label.append(checkbox, String(i + 1) + '. ' + kind);
+    row.append(label);
+    return row;
+  }));
+}
+
+async function scanForSuggestions() {
+  if (!current || scanning) return;
+  const source = current;
+  const terms = detectionTerms.value.split(/\r?\n/).slice(0, 25);
+  scanning = true;
+  setSuggestions([]);
+  drawPreview();
+  updateControls();
+  detectionStatus.textContent = 'Reading your screenshot on this device…';
+  try {
+    const { recognizeLines } = await import('./ocr.js');
+    if (source !== current) return;
+    const lines = await recognizeLines(source.image);
+    if (source !== current) return;
+    const matches = findSuggestions(lines, terms, source.image.width, source.image.height);
+    const visible = matches.filter(({ box }) => !source.boxes.some(cover =>
+      cover.x <= box.x && cover.y <= box.y && cover.x + cover.width >= box.x + box.width && cover.y + cover.height >= box.y + box.height,
+    ));
+    setSuggestions(visible);
+    detectionStatus.textContent = visible.length
+      ? visible.length + (visible.length === 1 ? ' suggestion' : ' suggestions') + (matches.length === 100 ? ' in the first 100 matches.' : ' to review.')
+      : 'No uncovered matches found. You can still draw boxes by hand.';
+    drawPreview();
+  } catch {
+    if (source === current) detectionStatus.textContent = 'Text detection could not finish. Try again or draw boxes by hand.';
+  } finally {
+    scanning = false;
+    updateControls();
+  }
+}
+
+scanButton.addEventListener('click', scanForSuggestions);
+detectionPanel.addEventListener('toggle', drawPreview);
+document.querySelector('#clear-suggestions').addEventListener('click', () => {
+  setSuggestions([]);
+  detectionStatus.textContent = 'Suggestions dismissed.';
+  drawPreview();
+  scanButton.focus();
+});
+applySuggestions.addEventListener('click', () => {
+  if (!current || !selectedSuggestions.size) return;
+  const applied = suggestions.filter((_, i) => selectedSuggestions.has(i));
+  const rest = suggestions.filter((_, i) => !selectedSuggestions.has(i));
+  setSuggestions(rest);
+  replaceBoxes([...current.boxes, ...applied.map(({ box }) => box)]);
+  detectionStatus.textContent = applied.length + (applied.length === 1 ? ' redaction applied.' : ' redactions applied.');
+  (suggestionList.querySelector('input') ?? scanButton).focus();
+});
+
 function pointerPosition(event) {
   return imagePoint(event.clientX, event.clientY, preview.getBoundingClientRect(), current.image.width, current.image.height);
 }
 
 async function download() {
   if (exporting || !current?.boxes.length) return;
-  const { image, name, boxes } = current;
+  const source = current;
+  const imageAttempt = pendingImage;
+  const { image, name, boxes } = source;
   const output = document.createElement('canvas');
   exporting = true;
   updateControls();
@@ -187,6 +296,11 @@ async function download() {
     output.height = image.height;
     paint(output.getContext('2d'), image, boxes);
     const png = await new Promise((resolve) => output.toBlob(resolve, 'image/png'));
+    if (source !== current || imageAttempt !== pendingImage) return;
+    if (boxes !== current.boxes) {
+      report('Redactions changed. Download the PNG again.', true);
+      return;
+    }
     if (!png) throw new Error('PNG encoding failed');
 
     const url = URL.createObjectURL(png);
@@ -197,9 +311,9 @@ async function download() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    if (current.image === image) report('Redacted PNG downloaded.');
+    report('Redacted PNG downloaded.');
   } catch {
-    if (current.image === image) report('The PNG could not be exported. Try again or use a smaller image.', true);
+    if (source === current && imageAttempt === pendingImage) report('The PNG could not be exported. Try again or use a smaller image.', true);
   } finally {
     output.width = 0;
     output.height = 0;
@@ -314,7 +428,8 @@ preview.addEventListener('blur', () => {
   drawPreview();
 });
 document.addEventListener('keydown', (event) => {
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z' && current?.history.length) {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z' && current?.history.length
+      && !event.target.matches?.('input, textarea, [contenteditable]')) {
     event.preventDefault();
     undo();
   }

@@ -1,5 +1,6 @@
 /.idea/
 /.wrangler/
 /node_modules/
+/site/vendor/
 /.dev.vars*
 /.env*

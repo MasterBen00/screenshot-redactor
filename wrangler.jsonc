@@ -3,6 +3,7 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
   "preview_urls": false,
+  "build": { "command": "npm run build" },
   "assets": { "directory": "./site" },
   "routes": [{ "pattern": "redact.baniamin.com", "custom_domain": true }]
 }

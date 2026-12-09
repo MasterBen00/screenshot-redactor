@@ -68,6 +68,24 @@
         <span id="dimensions" hidden></span>
         <span id="count" aria-live="polite">0 redactions</span>
       </div>
+      <details id="text-detection" class="text-detection" hidden>
+        <summary>Suggest redactions from text</summary>
+        <div class="detection-settings">
+          <p>Scan on this device for email addresses, phone numbers, and optional terms. Review the boxes before applying them.</p>
+          <label for="detection-terms">Custom terms <span>(one per line)</span></label>
+          <textarea id="detection-terms" rows="2" maxlength="500"></textarea>
+          <button id="scan-text" class="button secondary" type="button">Scan text on device</button>
+        </div>
+        <div id="detection-review" hidden>
+          <p>Select the numbered boxes to cover on the image. The scan can miss text.</p>
+          <ol id="suggestion-list" aria-label="Suggested redactions"></ol>
+          <div class="detection-actions">
+            <button id="apply-suggestions" class="button primary" type="button" disabled>Apply selected</button>
+            <button id="clear-suggestions" class="button quiet" type="button">Dismiss suggestions</button>
+          </div>
+        </div>
+        <p id="detection-status" role="status" class="detection-status"></p>
+      </details>
     </section>
     <p id="tip" class="tip">Paste a screenshot or choose an image to get started.</p>
     <p id="keyboard-help" class="visually-hidden">Use the arrow keys to move the cursor. Press Enter at the first corner and again at the opposite corner. Escape cancels the current box.</p>
