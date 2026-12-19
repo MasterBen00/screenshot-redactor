@@ -8,6 +8,7 @@ const empty = document.querySelector('#empty');
 const preview = document.querySelector('#preview');
 const drawButton = document.querySelector('#draw');
 const undoButton = document.querySelector('#undo');
+const redoButton = document.querySelector('#redo');
 const clearButton = document.querySelector('#clear');
 const downloadButton = document.querySelector('#download');
 const filename = document.querySelector('#filename');
@@ -120,6 +121,7 @@ function updateControls() {
   const total = current?.boxes.length ?? 0;
   drawButton.disabled = !current;
   undoButton.disabled = !current?.history.length;
+  redoButton.disabled = !current?.future.length;
   clearButton.disabled = total === 0;
   downloadButton.disabled = total === 0 || exporting;
   scanButton.disabled = !current || scanning;
@@ -129,7 +131,7 @@ function updateControls() {
 
 function showImage(image, name, boxes = [], sample = false) {
   current?.image.close?.();
-  current = { image, name, boxes, sample, history: [] };
+  current = { image, name, boxes, sample, history: [], future: [] };
   detectionPanel.hidden = false;
   setSuggestions([]);
   detectionStatus.textContent = '';
@@ -142,7 +144,7 @@ function showImage(image, name, boxes = [], sample = false) {
   dimensions.hidden = false;
   empty.hidden = true;
   preview.hidden = false;
-  tip.textContent = 'Drag to draw a box. Ctrl+Z or ⌘Z to undo.';
+  tip.textContent = 'Drag to draw a box. Ctrl+Z or ⌘Z to undo. Add Shift to redo.';
   report();
   updateControls();
   resizePreview();
@@ -186,6 +188,7 @@ async function loadImage(file) {
 
 function replaceBoxes(boxes) {
   current.history.push(current.boxes);
+  current.future.length = 0;
   current.boxes = boxes;
   report();
   updateControls();
@@ -200,7 +203,17 @@ function addBox(first, second) {
 
 function undo() {
   if (!current?.history.length) return;
+  current.future.push(current.boxes);
   current.boxes = current.history.pop();
+  report();
+  updateControls();
+  drawPreview();
+}
+
+function redo() {
+  if (!current?.future.length) return;
+  current.history.push(current.boxes);
+  current.boxes = current.future.pop();
   report();
   updateControls();
   drawPreview();
@@ -339,6 +352,7 @@ drawButton.addEventListener('click', () => {
   report('Drag on the image, or use the arrow keys and Enter to draw a box.');
 });
 undoButton.addEventListener('click', undo);
+redoButton.addEventListener('click', redo);
 clearButton.addEventListener('click', () => replaceBoxes([]));
 downloadButton.addEventListener('click', download);
 
@@ -428,10 +442,15 @@ preview.addEventListener('blur', () => {
   drawPreview();
 });
 document.addEventListener('keydown', (event) => {
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z' && current?.history.length
-      && !event.target.matches?.('input, textarea, [contenteditable]')) {
+  if (!current || (!event.ctrlKey && !event.metaKey) || event.altKey || event.defaultPrevented
+      || event.target.closest?.('input, textarea, [contenteditable]')) return;
+  const key = event.key.toLowerCase();
+  if (key === 'z' && !event.shiftKey && current.history.length) {
     event.preventDefault();
     undo();
+  } else if (((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) && current.future.length) {
+    event.preventDefault();
+    redo();
   }
 });
 new ResizeObserver(resizePreview).observe(stage);
