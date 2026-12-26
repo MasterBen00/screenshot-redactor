@@ -12,3 +12,7 @@ Open **Suggest redactions from text** to find possible email addresses, phone nu
 ## Deployment
 
 Cloudflare Workers Builds runs `npm test` and then `npx wrangler deploy` for pushes to `master`. Wrangler prepares and serves the OCR assets from this site.
+
+## Licence
+
+The code is open source under the [MIT licence](LICENSE).
